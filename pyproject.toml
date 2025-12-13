@@ -17,4 +17,9 @@ dependencies = [
     "tensorboard>=2.20.0",
     "thop>=0.1.1.post2209072238",
     "tqdm>=4.67.1",
+    "kornia>=0.7.0",
+    "tensorboardX>=2.6.2.2",
+    "visdom>=0.2.4",
+    "PyWavelets>=1.4.1",
+    "dominate>=2.4.0",
 ]
