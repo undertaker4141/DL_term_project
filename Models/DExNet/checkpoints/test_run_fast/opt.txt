@@ -47,7 +47,7 @@ resume: False
 resume_epoch: None
 save_epoch_freq: 1
 save_freq: 1
-seed: 3974
+seed: 984
 select: None
 selected: None
 serial_batches: False
