@@ -598,21 +598,13 @@ def load_pretrained_weights(model, model_name, weights_path=None, load_fc=True, 
         advprop (bool): Whether to load pretrained weights
                         trained with advprop (valid when weights_path is None).
     """
-    # if isinstance(weights_path, str):
-    #     state_dict = torch.load(weights_path)
-    # else:
-    #     # AutoAugment or Advprop (different preprocessing)
-    #     url_map_ = url_map_advprop if advprop else url_map
-    #     state_dict = model_zoo.load_url(url_map_[model_name])
-    #     print('state_dict',state_dict)
-    if model_name == 'efficientnet-b3':
-        state_dict = torch.load(model_path3)
-    if model_name == 'efficientnet-b2':
-        state_dict = torch.load(model_path2)
-    if model_name == 'efficientnet-b1':
-        state_dict = torch.load(model_path1)
-    if model_name == 'efficientnet-b0':
-        state_dict = torch.load(model_path0)
+    if isinstance(weights_path, str):
+        state_dict = torch.load(weights_path)
+    else:
+        # AutoAugment or Advprop (different preprocessing)
+        url_map_ = url_map_advprop if advprop else url_map
+        state_dict = model_zoo.load_url(url_map_[model_name])
+        # print('state_dict',state_dict)
     if load_fc:
         ret = model.load_state_dict(state_dict, strict=False)
         assert not ret.missing_keys, 'Missing keys when loading pretrained weights: {}'.format(ret.missing_keys)

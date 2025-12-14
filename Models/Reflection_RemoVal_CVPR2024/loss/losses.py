@@ -91,8 +91,17 @@ class Vgg19(torch.nn.Module):
     def __init__(self, requires_grad=False):
         super(Vgg19, self).__init__()
 
-        self.vgg = models.vgg19(pretrained=False)  # .to(device)  # .cuda()
-        self.vgg.load_state_dict(torch.load('/gdata1/zhuyr/Deref/vgg19-dcbb9e9d.pth'))
+        # self.vgg = models.vgg19(pretrained=False)  # .to(device)  # .cuda()
+        # self.vgg.load_state_dict(torch.load('/gdata1/zhuyr/Deref/vgg19-dcbb9e9d.pth'))
+        
+        # Use torchvision's pretrained weights (automatically downloads if needed)
+        # 使用 torchvision 的預訓練權重 (若需要會自動下載)
+        try:
+             from torchvision.models import VGG19_Weights
+             self.vgg = models.vgg19(weights=VGG19_Weights.DEFAULT)
+        except ImportError:
+             # Fallback for older torchvision versions
+             self.vgg = models.vgg19(pretrained=True)
         self.vgg.eval()
         self.vgg_pretrained_features = self.vgg.features
 

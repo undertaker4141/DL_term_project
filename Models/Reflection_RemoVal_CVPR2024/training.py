@@ -8,10 +8,12 @@ from torch.utils.data import Dataset, DataLoader
 from torch.autograd import Variable
 import torch.optim as optim
 
-from datasets.datasets_pairs import my_dataset, my_dataset_eval,my_dataset_wTxt,FusionDataset
+from datasets.datasets_pairs import my_dataset, my_dataset_eval,my_dataset_wTxt
+from datasets.unified_dataset import UnifiedDSRDataset, FusionDataset
 from datasets.reflect_dataset_for_fusion import CEILDataset
 import torchvision.transforms as transforms
 from torch.optim.lr_scheduler import CosineAnnealingLR, CosineAnnealingWarmRestarts
+from os.path import join
 
 from utils.UTILS import compute_psnr,MixUp_AUG,rand_bbox
 import loss.losses as losses
@@ -77,7 +79,7 @@ parser = argparse.ArgumentParser()
 # path setting
 parser.add_argument('--experiment_name', type=str,
                     default="SIRR")  # modify the experiments name-->modify all save path
-parser.add_argument('--unified_path', type=str, default='/gdata1/zhuyr/Deref/Deref_RW/')
+parser.add_argument('--unified_path', type=str, default='./')
 # parser.add_argument('--model_save_dir', type=str, default= )#required=True
 parser.add_argument('--training_data_path', type=str,
                     default='/gdata1/zhuyr/Deref/training_data/')
@@ -88,23 +90,23 @@ parser.add_argument('--training_data_path_Txt1', nargs='*', help='a list of stri
 
 parser.add_argument('--writer_dir', type=str, default='/gdata1/zhuyr/Deref/Deref_RW_writer_logs/')
 
-parser.add_argument('--eval_in_path_nature20', type=str, default='/gdata1/zhuyr/Deref/training_data/nature20/blended//')
-parser.add_argument('--eval_gt_path_nature20', type=str, default='/gdata1/zhuyr/Deref/training_data/nature20/transmission_layer/')
+parser.add_argument('--eval_in_path_nature20', type=str, default=None)
+parser.add_argument('--eval_gt_path_nature20', type=str, default=None)
 
-parser.add_argument('--eval_in_path_real20', type=str, default='/gdata1/zhuyr/Deref/training_data/real20/blended/')
-parser.add_argument('--eval_gt_path_real20', type=str, default='/gdata1/zhuyr/Deref/training_data/real20/transmission_layer/')
+parser.add_argument('--eval_in_path_real20', type=str, default=None)
+parser.add_argument('--eval_gt_path_real20', type=str, default=None)
 
-parser.add_argument('--eval_in_path_wild55', type=str, default='/gdata1/zhuyr/Deref/training_data/wild55/blended/')
-parser.add_argument('--eval_gt_path_wild55', type=str, default='/gdata1/zhuyr/Deref/training_data/wild55/transmission_layer/')
+parser.add_argument('--eval_in_path_wild55', type=str, default=None)
+parser.add_argument('--eval_gt_path_wild55', type=str, default=None)
 
-parser.add_argument('--eval_in_path_soild200', type=str, default='/gdata1/zhuyr/Deref/training_data/solid200/blended/')
-parser.add_argument('--eval_gt_path_soild200', type=str, default='/gdata1/zhuyr/Deref/training_data/solid200/transmission_layer/')
+parser.add_argument('--eval_in_path_soild200', type=str, default=None)
+parser.add_argument('--eval_gt_path_soild200', type=str, default=None)
 
-parser.add_argument('--eval_in_path_postcard199', type=str, default='/gdata1/zhuyr/Deref/training_data/postcard199/blended/')
-parser.add_argument('--eval_gt_path_postcard199', type=str, default='/gdata1/zhuyr/Deref/training_data/postcard199/transmission_layer/')
+parser.add_argument('--eval_in_path_postcard199', type=str, default=None)
+parser.add_argument('--eval_gt_path_postcard199', type=str, default=None)
 
-parser.add_argument('--eval_in_path_SIR', type=str, default='/gdata1/zhuyr/Deref/training_data/SIR/blended/')
-parser.add_argument('--eval_gt_path_SIR', type=str, default='/gdata1/zhuyr/Deref/training_data/SIR/transmission_layer/')
+parser.add_argument('--eval_in_path_SIR', type=str, default=None)
+parser.add_argument('--eval_gt_path_SIR', type=str, default=None)
 # training setting
 parser.add_argument('--EPOCH', type=int, default=200)
 parser.add_argument('--T_period', type=int, default=50)  # CosineAnnealingWarmRestarts
@@ -138,8 +140,8 @@ parser.add_argument('--base_channel_refineNet', type=int, default=24)
 
 parser.add_argument('--num_block', type=int, default=6)
 
-parser.add_argument('--enc_blks', nargs='+', type=int, help='List of integers')
-parser.add_argument('--dec_blks', nargs='+', type=int, help='List of integers')
+parser.add_argument('--enc_blks', nargs='+', type=int, default=[1, 1, 1, 28], help='List of integers')
+parser.add_argument('--dec_blks', nargs='+', type=int, default=[1, 1, 1, 1], help='List of integers')
 parser.add_argument('--middle_blk_num', type=int, default=1)
 
 parser.add_argument('--fusion_ratio', type=float, default=0.7)
@@ -205,11 +207,25 @@ parser.add_argument('--load_model_flag', type=int, default= 0 )
 
 
 #  --in_norm   --pyramid
+#  --in_norm   --pyramid
+#  --in_norm   --pyramid
 args = parser.parse_args()
 local_rank = args.local_rank
-torch.cuda.set_device(local_rank)
-dist.init_process_group(backend='nccl')
-print("local_rank",local_rank)
+
+# Windows 相容的 DDP 初始化
+# Windows-compatible DDP initialization
+if torch.cuda.is_available():
+    if args.local_rank != -1:
+        torch.cuda.set_device(local_rank)
+        # 如果是 Windows，使用 'gloo' 後端，否則使用 'nccl'
+        backend = 'gloo' if os.name == 'nt' else 'nccl'
+        dist.init_process_group(backend=backend)
+        print(f"Initialized DDP with backend: {backend}, local_rank: {local_rank}")
+    else:
+        print("Running in Single GPU mode (No DDP)")
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+else:
+    device = torch.device("cpu")
 
 
 if args.debug == True:
@@ -251,7 +267,40 @@ print("==" * 50)
 
 
 def check_dataset(in_path, gt_path, name='RD'):
-    print("Check {} pairs({}) ???: {} ".format(name, len(os.listdir(in_path)), os.listdir(in_path) == os.listdir(gt_path)))
+    if in_path is None or gt_path is None:
+        return False
+    if not os.path.exists(in_path) or not os.path.exists(gt_path):
+        # print(f"Skipping dataset check for {name}: paths not found")
+        return False
+    try:
+        print("Check {} pairs({}) ???: {} ".format(name, len(os.listdir(in_path)), os.listdir(in_path) == os.listdir(gt_path)))
+        return True
+    except Exception as e:
+        print(f"Error checking dataset {name}: {e}")
+        return False
+
+# Dynamically set paths if not provided
+if args.training_data_path:
+    # Attempt to locate testing set folder
+    test_root = join(args.training_data_path, "testing set")
+    if not os.path.exists(test_root):
+         # Fallback: maybe the user pointed to a parent folder or structure is different
+         test_root = args.training_data_path
+    
+    # Map default datasets to known folder names
+    # Mapping: Argument -> Relative Folder Name
+    # We update args if they are None
+    if args.eval_in_path_nature20 is None:
+        args.eval_in_path_nature20 = join(test_root, "Nature", "blended")
+        args.eval_gt_path_nature20 = join(test_root, "Nature", "transmission_layer")
+        
+    if args.eval_in_path_real20 is None:
+        args.eval_in_path_real20 = join(test_root, "Berkeley real20_420", "blended")
+        args.eval_gt_path_real20 = join(test_root, "Berkeley real20_420", "transmission_layer")
+        
+    if args.eval_in_path_SIR is None:
+        args.eval_in_path_SIR = join(test_root, "SIR2", "blended")
+        args.eval_gt_path_SIR = join(test_root, "SIR2", "transmission_layer")
 
 check_dataset(args.eval_in_path_nature20, args.eval_gt_path_nature20, 'val-nature20')
 check_dataset(args.eval_in_path_wild55, args.eval_gt_path_wild55, 'val-wild55')
@@ -293,7 +342,7 @@ def test(net, net_Det, eval_loader, epoch=1,iters=100, max_psnr_val=19, Dname='S
                 #     os.mkdir(Final_SAVE_Test_Results_PATH)
                 os.makedirs(Final_SAVE_Test_Results_PATH, exist_ok=True)
 
-                save_imgs_for_visual4(Final_SAVE_Test_Results_PATH + name[0] + '-'+str(epoch) +'_'+ str(iters)  + '.jpg',
+                save_imgs_for_visual4(Final_SAVE_Test_Results_PATH + os.path.basename(name[0]) + '-'+str(epoch) +'_'+ str(iters)  + '.jpg',
                                      inputs, labels, outputs, sparse_out.repeat(1, 3, 1, 1) )
 
         Final_output_PSNR = eval_output_psnr / len(eval_loader)
@@ -319,37 +368,69 @@ def save_imgs_for_visualR2(path, inputs, labels, outputs, inputs1, labels1, outp
                                   inputs1.cpu()[0], labels1.cpu()[0], outputs1.cpu()[0] ], path, nrow=3, padding=0)
 
 from torch.utils.data import Dataset, ConcatDataset
-
+from os.path import join
 from datasets.image_folder import read_fns
+from datasets.unified_dataset import UnifiedDSRDataset
 
 def get_training_data(fix_sampleA=fix_sampleA, Crop_patches=args.Crop_patches):
-    rootA = args.training_data_path
+    root_dir = args.training_data_path
 
-    rootA_txt1_list = args.training_data_path_Txt1
-    train_Pre_dataset_list = []
-    for idx_dataset in range(len(rootA_txt1_list)):
-        train_Pre_dataset = my_dataset_wTxt(rootA, rootA_txt1_list[idx_dataset],
-                                            crop_size=Crop_patches,
-                                            fix_sample_A=fix_sampleA,
-                                            regular_aug=args.Aug_regular)  # threshold_size =  args.threshold_size
-        train_Pre_dataset_list.append(train_Pre_dataset)
-    train_pre_datasets = ConcatDataset(train_Pre_dataset_list)
+    # 定義具有特定資料夾結構的資料集設定
+    # Defines datasets with specific folder structures
+    datasets_config = [
+        {'name': 'training set/training set 1_13700', 'subfolders': {'input': 'syn', 't': 't', 'r': 'r'}, 'compute_r': False},
+        {'name': 'training set/training set 2_Berkeley_Real', 'subfolders': {'input': 'blended', 't': 'transmission_layer', 'r': 'reflection_layer'}, 'compute_r': True}, # 'r' might not exist, but compute_r handles it
+        {'name': 'training set/training set 3_Nature', 'subfolders': {'input': 'blended', 't': 'transmission_layer', 'r': 'reflection_layer'}, 'compute_r': True},
+        {'name': 'training set/training set 4_unaligned_train250', 'subfolders': {'input': 'blended', 't': 'transmission_layer', 'r': 'reflection_layer'}, 'compute_r': True},
+    ]
 
-    datadir_syn = '/gdata1/zhuyr/Deref/training_data/JPEGImages'
-    train_dataset_syn = CEILDataset(
-        datadir_syn, read_fns('/ghome/zhuyr/ADeref_two1/VOC2012_224_train_png.txt'), size=None,
-        enable_transforms=True,
-        low_sigma=args.low_sigma, high_sigma=args.high_sigma,
-        low_gamma=args.low_gamma, high_gamma=args.high_gamma,crop_size=args.Crop_patches, mode=args.syn_mode,
-                 low_A=args.low_A, high_A=args.high_A,
-                low_beta=args.low_beta, high_beta=args.high_beta)
+    dataset_list = []
+    for cfg in datasets_config:
+        ds_path = join(root_dir, cfg['name'])
+        try:
+             ds = UnifiedDSRDataset(
+                ds_path,
+                subfolders=cfg['subfolders'],
+                compute_r=cfg['compute_r'],
+                enable_transforms=True
+            )
+             if len(ds) > 0:
+                 dataset_list.append(ds)
+                 print(f"Loaded {cfg['name']}: {len(ds)} images")
+             else:
+                 print(f"Warning: {cfg['name']} is empty or missing")
+        except Exception as e:
+            print(f"Error loading {cfg['name']}: {e}")
 
-    train_sets = FusionDataset([train_dataset_syn, train_pre_datasets], fusion_ratios=[args.fusion_ratio, 1.0 - args.fusion_ratio]) #fusion_ratios=[0.7, 0.3] )#
+    if not dataset_list:
+        raise ValueError("No datasets loaded! Check paths.")
 
-    train_sampler = torch.utils.data.distributed.DistributedSampler(train_sets)
+    # 對應於 [13700, Berkeley, Nature, Unaligned] 的融合比例
+    # Fusion ratios corresponding to [13700, Berkeley, Nature, Unaligned]
+    # Adjust if some failed to load is risky, but assuming all exist:
+    # We want fixed ratios 0.4, 0.2, 0.2, 0.2
+    # If len(dataset_list) != 4, this might need manual adjustment, but let's stick to plan
+    if len(dataset_list) == 4:
+         ratios = [0.4, 0.2, 0.2, 0.2]
+    else:
+         ratios = [1.0 / len(dataset_list)] * len(dataset_list)
+         print(f"Warning: Expected 4 datasets, got {len(dataset_list)}. Using equal ratios.")
 
+    train_sets = FusionDataset(dataset_list, fusion_ratios=ratios)
+    
+    if args.local_rank != -1:
+        train_sampler = torch.utils.data.distributed.DistributedSampler(train_sets)
+        shuffle = False
+    else:
+        train_sampler = None
+        shuffle = True
+
+    # Windows 最佳化: prefetch_factor, persistent_workers, pin_memory
+    # Windows optimization: prefetch_factor, persistent_workers, pin_memory
     train_loader = DataLoader(dataset=train_sets, batch_size=args.BATCH_SIZE,
-                              num_workers= 8 ,shuffle=False,sampler=train_sampler)
+                              num_workers=8 if os.name != 'nt' else 4, # Reduce workers on Windows to be safe  # 在 Windows 上減少 worker 數量以策安全
+                              shuffle=shuffle, sampler=train_sampler,
+                              prefetch_factor=2, persistent_workers=True, pin_memory=True)
     print('len(train_loader):', len(train_loader))
     return train_loader
 
@@ -381,8 +462,12 @@ def get_training_data_re(fix_sampleA=fix_sampleA, Crop_patches=args.Crop_patches
     print('len(train_loader):', len(train_loader))
     return train_loader
 
-def get_eval_data(val_in_path=args.eval_in_path_nature20, val_gt_path=args.eval_gt_path_nature20
-                  , trans_eval=trans_eval):
+def get_eval_data(val_in_path=None, val_gt_path=None, trans_eval=trans_eval):
+    if val_in_path is None or val_gt_path is None:
+        return None
+    if not os.path.exists(val_in_path) or not os.path.exists(val_gt_path):
+        return None
+        
     eval_data = my_dataset_eval(
         root_in=val_in_path, root_label=val_gt_path, transform=trans_eval, fix_sample=500)
 
@@ -442,9 +527,16 @@ def obtain_sparse_reprentation(tensorA, tensorB):
 from collections import OrderedDict
 
 if __name__ == '__main__':
+    # Windows 相容的 DDP 初始化必須放在這裡
+    # Windows-compatible DDP initialization must be here
+    if torch.cuda.is_available() and args.local_rank != -1:
+        torch.cuda.set_device(args.local_rank)
+        backend = 'gloo' if os.name == 'nt' else 'nccl'
+        dist.init_process_group(backend=backend)
+        print(f"Initialized DDP with backend: {backend}, local_rank: {args.local_rank}")
 
     print('====='*10,'from networks.NAFNet_arch import NAFNet, NAFNetLocal')
-    from networks.NAFNet_arch import NAFNet_wDetHead, NAFNetLocal
+    from networks.NAFNet_arch import NAFNet_wDetHead
     if args.hyper:
         img_channel = args.img_channel + 1472
     else:
@@ -499,14 +591,16 @@ if __name__ == '__main__':
         print('=='*200,'sucess!  load pre-model (detection)  ')
 
 
-    net_Det.to(local_rank)
-    net_Det = DDP(net_Det, device_ids=[local_rank], output_device=local_rank, find_unused_parameters=True)
-
-    net.to(local_rank)
-    net = DDP(net, device_ids=[local_rank], output_device=local_rank,find_unused_parameters=True)
-
-
-    VGG19 = losses.Vgg19(requires_grad=False).to(local_rank)
+    if args.local_rank != -1:
+        net_Det.to(local_rank)
+        net_Det = DDP(net_Det, device_ids=[local_rank], output_device=local_rank, find_unused_parameters=True)
+        net.to(local_rank)
+        net = DDP(net, device_ids=[local_rank], output_device=local_rank,find_unused_parameters=True)
+        VGG19 = losses.Vgg19(requires_grad=False).to(local_rank)
+    else:
+        net_Det.to(device)
+        net.to(device)
+        VGG19 = losses.Vgg19(requires_grad=False).to(device)
 
 
     print_param_number(net)
@@ -525,6 +619,11 @@ if __name__ == '__main__':
     optimizerG = optim.Adam([{'params': net.parameters(), 'lr': args.learning_rate},
                              {'params': net_Det.parameters(),'lr': args.learning_rate/2}] ,
                             betas=(0.9, 0.999))# lr=args.learning_rate,
+    
+    # AMP Scaler 初始化
+    # AMP Scaler Initialization
+    scaler = torch.cuda.amp.GradScaler()
+    
     scheduler = CosineAnnealingWarmRestarts(optimizerG, T_0=args.T_period, T_mult=1)  # ExponentialLR(optimizerG, gamma=0.98)
 
     # optimizerG_Det = optim.Adam(net_Det.parameters(),
@@ -593,12 +692,17 @@ if __name__ == '__main__':
         scheduler.step(epoch)
         #scheduler_Det.step(epoch)
 
-        train_loader.sampler.set_epoch(epoch)
+        if args.local_rank != -1:
+            train_loader.sampler.set_epoch(epoch)
 
         for i, train_data in enumerate(train_loader, 0):
-            inputs, label, img_name = train_data
+            # inputs, label, img_name = train_data
+            inputs = train_data['input']
+            label = train_data['target_t']
+            img_name = train_data['fn']
+            
             data_in = inputs
-            label = label
+            # label = label
             #print(i,"---------------Check data: data.size: {} ,in_GT_mask: {}".format(data_in.size(), label.size()))
             if i == 0:
                 print("Check data: data.size: {} ,in_GT_mask: {}".format(data_in.size(), label.size()))
@@ -612,31 +716,37 @@ if __name__ == '__main__':
             #optimizerG_Det.zero_grad()
 
             data_sparse = get_erosion_dilation(obtain_sparse_reprentation(data_in, label))
-            inputs = Variable(data_in).to(local_rank)
-            labels = Variable(label).to(local_rank)
-            labels_sparse = Variable(data_sparse).to(local_rank)
+            target_device = local_rank if args.local_rank != -1 else device
+            inputs = Variable(data_in).to(target_device)
+            labels = Variable(label).to(target_device)
+            labels_sparse = Variable(data_sparse).to(target_device)
 
             r = np.random.rand()
             if args.cutmix and (r < args.cutmix_prob):
                 lam = np.random.beta(1.0, 1.0)
-                rand_index = torch.randperm(inputs.size()[0]).to(local_rank) #cuda()
+                rand_index = torch.randperm(inputs.size()[0]).to(target_device)
                 # target_a = target
                 # target_b = target[rand_index]
                 bbx1, bby1, bbx2, bby2 = rand_bbox(inputs.size(), lam)
                 inputs[:, :, bbx1: bbx2, bby1:bby2] = inputs[rand_index, :, bbx1:bbx2, bby1:bby2]
                 labels[:, :, bbx1: bbx2, bby1:bby2] = labels[rand_index, :, bbx1:bbx2, bby1:bby2]
-
-                sparse_out = net_Det(inputs)
-                #net_inputs = torch.cat([inputs,  ], dim=1)
-                train_output = net(inputs, sparse_out.detach())
+                
+                with torch.cuda.amp.autocast():
+                    sparse_out = net_Det(inputs)
+                    train_output = net(inputs, sparse_out.detach())
             else:
-                sparse_out = net_Det(inputs)
-                #net_inputs = torch.cat([inputs, sparse_out], dim=1) # .detach()
-                train_output = net(inputs, sparse_out.detach())
+                with torch.cuda.amp.autocast():
+                    sparse_out = net_Det(inputs)
+                    train_output = net(inputs, sparse_out.detach())
 
 
             input_PSNR = compute_psnr(inputs, labels)
             trian_PSNR = compute_psnr(train_output, labels)
+            
+            # Recalculate losses inside autocast or use fp32 for loss math?
+            # Typically logic inside autocast, but loss functions might expect fp32. 
+            # Autocast handles casting for ops.
+            
             if args.s1_loss.lower() =='char':
                 S1_loss1 = loss_char(sparse_out, labels_sparse)
             else:
@@ -678,11 +788,10 @@ if __name__ == '__main__':
             training_results['input_PSNR_all'] += input_PSNR
             training_results['train_PSNR_all'] += trian_PSNR
 
-            #S1_g_loss.backward(retain_graph=True)
-            #optimizerG_Det.step()
-
-            g_loss.backward()
-            optimizerG.step()
+            # Backward with scaler
+            scaler.scale(g_loss).backward()
+            scaler.step(optimizerG)
+            scaler.update()
 
 
 
@@ -705,23 +814,37 @@ if __name__ == '__main__':
                                            sparse_out.repeat(1, 3, 1, 1), F.sigmoid(sparse_out).repeat(1, 3, 1, 1))
 
             if (iter_nums % args.eval_freq) == 0 and iter_nums > 1:
-                if dist.get_rank() == 0:
+                if args.local_rank == -1 or dist.get_rank() == 0:
                     if args.save_pth_model:
                         save_model = SAVE_PATH + 'Net_epoch_{}__iters_{}.pth'.format(epoch, iter_nums)
-                        torch.save(net.module.state_dict(), save_model)
+                        # Handle DDP model vs standard model for state_dict
+                        if args.local_rank != -1:
+                             torch.save(net.module.state_dict(), save_model)
+                        else:
+                             torch.save(net.state_dict(), save_model)
+                             
                         save_model_Det = SAVE_PATH + 'Net_Det_epoch_{}__iters_{}.pth'.format(epoch, iter_nums)
-                        torch.save(net_Det.module.state_dict(), save_model_Det)
+                        if args.local_rank != -1:
+                             torch.save(net_Det.module.state_dict(), save_model_Det)
+                        else:
+                             torch.save(net_Det.state_dict(), save_model_Det)
 
 
-                max_psnr_val_nature20 = test(net=net, net_Det =net_Det,  eval_loader=eval_loader_nature20, epoch=epoch, iters=iter_nums,
-                                             max_psnr_val=max_psnr_val_nature20, Dname='nature20',SAVE_test_Results =True)
-                max_psnr_val_real20 = test(net=net,net_Det =net_Det,  eval_loader=eval_loader_real20, epoch=epoch, iters=iter_nums,
-                                           max_psnr_val=max_psnr_val_real20, Dname='real20',SAVE_test_Results =True)
-                max_psnr_val_wild55 = test(net=net,net_Det =net_Det,  eval_loader=eval_loader_wild55, epoch=epoch, iters=iter_nums,
-                                           max_psnr_val=max_psnr_val_wild55, Dname='wild55',SAVE_test_Results =True)
-                max_psnr_val_postcard199  = test(net=net, net_Det =net_Det, eval_loader=eval_loader_postcard199 , epoch=epoch,iters=iter_nums,
-                                           max_psnr_val=max_psnr_val_postcard199, Dname='postcard199',SAVE_test_Results =True)
-                max_psnr_val_soild200 = test(net=net,net_Det =net_Det,  eval_loader=eval_loader_soild200, epoch=epoch,iters=iter_nums,
-                                             max_psnr_val=max_psnr_val_soild200, Dname='soild200',SAVE_test_Results =True)
-                max_psnr_val_SIR = test(net=net,net_Det =net_Det,  eval_loader=eval_loader_SIR, epoch=epoch,iters=iter_nums,
-                                             max_psnr_val=max_psnr_val_SIR, Dname='SIR',SAVE_test_Results =True)
+                if eval_loader_nature20:
+                    max_psnr_val_nature20 = test(net=net, net_Det =net_Det,  eval_loader=eval_loader_nature20, epoch=epoch, iters=iter_nums,
+                                                max_psnr_val=max_psnr_val_nature20, Dname='nature20',SAVE_test_Results =True)
+                if eval_loader_real20:
+                    max_psnr_val_real20 = test(net=net,net_Det =net_Det,  eval_loader=eval_loader_real20, epoch=epoch, iters=iter_nums,
+                                            max_psnr_val=max_psnr_val_real20, Dname='real20',SAVE_test_Results =True)
+                if eval_loader_wild55:
+                    max_psnr_val_wild55 = test(net=net,net_Det =net_Det,  eval_loader=eval_loader_wild55, epoch=epoch, iters=iter_nums,
+                                            max_psnr_val=max_psnr_val_wild55, Dname='wild55',SAVE_test_Results =True)
+                if eval_loader_postcard199:
+                    max_psnr_val_postcard199  = test(net=net, net_Det =net_Det, eval_loader=eval_loader_postcard199 , epoch=epoch,iters=iter_nums,
+                                            max_psnr_val=max_psnr_val_postcard199, Dname='postcard199',SAVE_test_Results =True)
+                if eval_loader_soild200:
+                    max_psnr_val_soild200 = test(net=net,net_Det =net_Det,  eval_loader=eval_loader_soild200, epoch=epoch,iters=iter_nums,
+                                                max_psnr_val=max_psnr_val_soild200, Dname='soild200',SAVE_test_Results =True)
+                if eval_loader_SIR:
+                    max_psnr_val_SIR = test(net=net,net_Det =net_Det,  eval_loader=eval_loader_SIR, epoch=epoch,iters=iter_nums,
+                                                max_psnr_val=max_psnr_val_SIR, Dname='SIR',SAVE_test_Results =True)
